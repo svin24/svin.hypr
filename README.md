@@ -65,6 +65,11 @@ first switch prints the package list (`svin.hypr.nonNixOS.systemPackages`,
 Fedora names by default). Session env goes to `~/.config/uwsm/env` only, so a
 Plasma login is untouched.
 
+`scripts/noctalia-greeter.sh` switches Fedora's login screen to Noctalia
+Greeter (greetd, from the `lionheartp/Hyprland` COPR) and defaults the session
+to "Hyprland (uwsm-managed)". `--revert` restores the previous display
+manager. It does not restart the running session, and it needs root.
+
 ## Options (Home Manager)
 
 | Option | Default | |
