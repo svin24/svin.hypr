@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Switch Hyprland between master (default) and scrolling layouts.
+#
+# Also switches:
+#   - workspace animation (vertical vs horizontal slide)
+#   - 3-finger trackpad / touchscreen gestures for workspace swipe
+#
+# Usage:
+#   hypr-layout-toggle           # toggle
+#   hypr-layout-toggle master
+#   hypr-layout-toggle scrolling
+#
+# Lua config provider → hyprctl eval only (not keyword).
+set -euo pipefail
+
+current="$(hyprctl getoption general:layout -j 2>/dev/null | jq -r '.str // empty' 2>/dev/null || true)"
+if [[ -z "${current}" || "${current}" == "null" ]]; then
+  current="$(hyprctl getoption general:layout 2>/dev/null | awk '/^str:/{print $2; exit}')"
+fi
+
+case "${1:-}" in
+  master|scrolling) target="$1" ;;
+  "")
+    if [[ "${current}" == "master" ]]; then
+      target="scrolling"
+    else
+      target="master"
+    fi
+    ;;
+  *)
+    echo "usage: $0 [master|scrolling]" >&2
+    exit 2
+    ;;
+esac
+
+# Clear gesture directions we rebind (unset must run before a new bind on the same direction).
+unset_gestures() {
+  local dir
+  for dir in vertical horizontal left right up down; do
+    hyprctl eval "hl.gesture({ fingers = 3, direction = \"${dir}\", action = \"unset\" })" >/dev/null 2>&1 || true
+  done
+}
+
+apply_scrolling() {
+  # Vertical workspace swipe (trackpad + touch via workspace_swipe_touch).
+  # Horizontal left/right pan columns in the scrolling layout.
+  hyprctl eval 'hl.config({ general = { layout = "scrolling" } })' >/dev/null
+  hyprctl eval 'hl.animation({ leaf = "workspaces", enabled = true, speed = 6, bezier = "default", style = "slidevert" })' >/dev/null
+  hyprctl eval 'hl.config({ gestures = { workspace_swipe_touch = true } })' >/dev/null
+
+  unset_gestures
+  hyprctl eval 'hl.gesture({ fingers = 3, direction = "vertical", action = "workspace" })' >/dev/null
+  hyprctl eval 'hl.gesture({ fingers = 3, direction = "left", action = function() hl.dispatch(hl.dsp.layout("move +col")) end })' >/dev/null
+  hyprctl eval 'hl.gesture({ fingers = 3, direction = "right", action = function() hl.dispatch(hl.dsp.layout("move -col")) end })' >/dev/null
+}
+
+apply_master() {
+  # Horizontal workspace swipe for master mode (vertical stack of workspaces → side swipe).
+  hyprctl eval 'hl.config({ general = { layout = "master" } })' >/dev/null
+  hyprctl eval 'hl.animation({ leaf = "workspaces", enabled = true, speed = 6, bezier = "default", style = "slide" })' >/dev/null
+  hyprctl eval 'hl.config({ gestures = { workspace_swipe_touch = true } })' >/dev/null
+
+  unset_gestures
+  hyprctl eval 'hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })' >/dev/null
+  # Optional: vertical swipe still useful for special workspace in master mode
+  # hyprctl eval 'hl.gesture({ fingers = 3, direction = "vertical", action = "special" })' >/dev/null
+}
+
+if [[ "${target}" == "master" ]]; then
+  apply_master
+else
+  apply_scrolling
+fi
+
+if command -v notify-send >/dev/null 2>&1; then
+  if [[ "${target}" == "master" ]]; then
+    notify-send -a Hyprland -t 1500 "Layout" "master · horizontal workspace swipe"
+  else
+    notify-send -a Hyprland -t 1500 "Layout" "scrolling · vertical workspace swipe"
+  fi
+fi

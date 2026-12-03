@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Toggle Noctalia bar auto-hide and matching exclusive-zone (reserve space).
+#
+# Usage:
+#   noctalia-bar-autohide-toggle           # toggle
+#   noctalia-bar-autohide-toggle on|true   # auto-hide on  (no reserved gap)
+#   noctalia-bar-autohide-toggle off|false # always visible (reserve bar height)
+#
+# Pairing:
+#   auto-hide ON  → reserve_space OFF  (bar overlays; windows use full height)
+#   auto-hide OFF → reserve_space ON   (bar always visible; layout keeps a gap)
+set -euo pipefail
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/noctalia"
+STATE_FILE="${STATE_DIR}/bar-autohide"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/noctalia/config.toml"
+
+read_config_autohide() {
+  local v
+  if [[ -f "$CONFIG" ]]; then
+    v="$(awk '
+      /^[[:space:]]*auto_hide[[:space:]]*=/ {
+        gsub(/[[:space:]]/, "", $0)
+        sub(/^auto_hide=/, "", $0)
+        gsub(/["'\'']/, "", $0)
+        print tolower($0)
+        exit
+      }' "$CONFIG" 2>/dev/null || true)"
+    case "$v" in
+      true|1|on|yes) echo on; return ;;
+      false|0|off|no) echo off; return ;;
+    esac
+  fi
+  echo off
+}
+
+current_autohide() {
+  if [[ -f "$STATE_FILE" ]]; then
+    local s
+    s="$(tr -d '[:space:]' <"$STATE_FILE" | tr '[:upper:]' '[:lower:]')"
+    case "$s" in
+      on|true|1) echo on; return ;;
+      off|false|0) echo off; return ;;
+    esac
+  fi
+  read_config_autohide
+}
+
+set_config_bool() {
+  local key="$1" val="$2" torf
+  # Nix may install config.toml as a store symlink; skip persistence if unwritable.
+  [[ -f "$CONFIG" && -w "$CONFIG" ]] || return 0
+  grep -qE "^[[:space:]]*${key}[[:space:]]*=" "$CONFIG" || return 0
+  if [[ "$val" == "on" ]]; then torf=true; else torf=false; fi
+  sed -i "s/^[[:space:]]*${key}[[:space:]]*=.*/${key} = ${torf}/" "$CONFIG"
+}
+
+case "${1:-}" in
+  on|true|1)  target=on ;;
+  off|false|0) target=off ;;
+  "")
+    if [[ "$(current_autohide)" == "on" ]]; then
+      target=off
+    else
+      target=on
+    fi
+    ;;
+  *)
+    echo "usage: $0 [on|off]" >&2
+    exit 2
+    ;;
+esac
+
+if ! command -v noctalia >/dev/null 2>&1; then
+  echo "noctalia not in PATH" >&2
+  exit 1
+fi
+
+# auto-hide on  → reserve off ; auto-hide off → reserve on
+if [[ "$target" == "on" ]]; then
+  reserve=off
+else
+  reserve=on
+fi
+
+mkdir -p "$STATE_DIR"
+printf '%s\n' "$target" >"$STATE_FILE"
+
+set_config_bool auto_hide "$target"
+set_config_bool reserve_space "$reserve"
+
+# Runtime IPC for auto-hide (immediate), then reload so exclusive_zone matches.
+noctalia msg bar-auto-hide-set "$target"
+noctalia msg config-reload >/dev/null
+
+if command -v notify-send >/dev/null 2>&1; then
+  if [[ "$target" == "on" ]]; then
+    notify-send -a Noctalia -t 1500 "Bar" "auto-hide · no reserved gap"
+  else
+    notify-send -a Noctalia -t 1500 "Bar" "always visible · reserved gap"
+  fi
+fi
